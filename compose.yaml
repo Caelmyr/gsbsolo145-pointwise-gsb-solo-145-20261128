@@ -1,0 +1,15 @@
+name: moorline-148
+services:
+  workbench:
+    build: .
+    image: moorline-coastal:148
+    init: true
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${MOORLINE_PORT:-8179}:8080"
+    environment:
+      MOORLINE_DATA: /data
+    volumes:
+      - survey-evidence:/data
+volumes:
+  survey-evidence:
