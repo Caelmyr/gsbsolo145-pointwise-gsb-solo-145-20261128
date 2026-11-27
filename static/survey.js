@@ -13,6 +13,7 @@ const labels = {
   footprint_px:"Search footprint (px)", minimum_pixels:"Minimum pixels", reference_area_m2:"Known area (m²)",
   vegetation_green:"Vegetation colour cue", water_blue:"Water colour cue", threshold_margin:"Cue ambiguity",
   minimum_clearance_m:"Minimum image margin (m)", maximum_water_cue:"Maximum water-colour cue",
+  pairing:"Route pairing",
 };
 const palettes = {
   lagoon:"linear-gradient(90deg,#091831,#125879,#3f937e,#a7bf87,#fdebB4)",
@@ -250,7 +251,7 @@ async function listSpots() {
 }
 function configureField(key, initial) {
   const label = make("label", itemLabel(key), "field");
-  const options = {descriptor:["water","vegetation","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes)};
+  const options = {descriptor:["water","vegetation","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes), pairing:["single","keep-suggested","min-total"]};
   const entry = options[key] ? make("select") : make("input");
   if (options[key]) entry.append(...options[key].map(value => option(value,value)));
   if (typeof initial === "number") {
@@ -466,6 +467,14 @@ async function showFinding(id) {
   element("table-choice").replaceChildren(...data.tables.map(table => option(table,itemLabel(table))));
   element("eligible").textContent = data.review.eligibility.reason;
   element("verify-result").disabled = !data.review.eligibility.eligible;
+  const paired = Array.isArray(data.report.routes) && data.report.routes.length === 2;
+  element("pair-recheck").hidden = !paired;
+  if (paired) {
+    const sources = new Set(data.captures);
+    const others = state.captures.filter(item => !sources.has(item.id));
+    element("recheck-capture").replaceChildren(option("","Choose a capture"), ...others.map(item => option(item.id,item.measurement.name)));
+    element("recheck-outcome").replaceChildren();
+  }
   element("status-history").replaceChildren(...data.review.history.map(row => make("p",row.status + " · " + row.reviewer + " · " + longDate(row.recorded_at) + (row.note ? " · " + row.note : ""))));
   metrics(element("saved-stats"), data.report.statistics);
   reportData(element("saved-data"), data.report);
@@ -547,6 +556,23 @@ click("reproduce-result",async () => {
   if (!state.active) return;
   const data = await fetchJSON(resURL(state.active.id,"reproduce"),json({}));
   notice(data.match ? "The rerun matches the saved report and all measurement planes." : "One or more saved measurements differ from a rerun.", !data.match);
+});
+click("run-recheck",async () => {
+  if (!state.active) return;
+  const capture = element("recheck-capture").value;
+  if (!capture) throw new Error("Choose the repeat photo first.");
+  const data = await fetchJSON(resURL(state.active.id,"route-recheck"),json({capture}));
+  const wording = {
+    confirmed:"confirmed · full original dry evidence",
+    interrupted:"interrupted · water-like colour measured on the saved line",
+    unconfirmed:"unconfirmed · original photo missing measurements",
+  };
+  element("recheck-outcome").replaceChildren(
+    make("p",data.decision.reason),
+    ...data.routes.map(route => make("p","Route " + route.label + ": " + (wording[route.status] || route.status) +
+      " · " + route.dry + "/" + route.pixels + " dry · " + route.water_like + " water-like · " + route.unmeasured + " unmeasured"))
+  );
+  notice(data.dual_route_confirmed ? "Both saved routes still have dry evidence on this photo." : "The saved pair is not fully confirmed on this photo.", !data.dual_route_confirmed);
 });
 click("export-exchange",saveBundle);
 click("export-field-sheet",async () => {

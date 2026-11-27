@@ -20,7 +20,7 @@ from .survey_index import GROUPS, REVIEW_OPTIONS, event_timeline, search_saved
 from .operations import TOOLS, compute, known_operation, reproduce
 from .colour import inspect_point
 from .render import LAYERS, PALETTES, inspection_view, png_bytes, result_image
-from .reviews import change_status, review_directory
+from .reviews import change_status, review_directory, saved_pair_recheck
 from .spot_sheet import contact_sheet, replay_spots
 from .store import BrokenEvidence, MissingRecord, StaleRecord, WorkspaceStore
 from .values import InputError, boolean, integer, mapping, sequence, text_value
@@ -245,6 +245,11 @@ def create_app(data_root=None):
     @app.post("/api/results/<result_id>/reproduce")
     def evidence_reproduce(result_id):
         return jsonify(reproduce(store, store.find_result(result_id)))
+
+    @app.post("/api/results/<result_id>/route-recheck")
+    def route_recheck(result_id):
+        result = store.find_result(result_id)
+        return jsonify(saved_pair_recheck(store, result, payload().get("capture")))
 
     @app.post("/api/results/<result_id>/review")
     def evidence_review(result_id):

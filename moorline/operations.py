@@ -120,7 +120,7 @@ TOOLS = OrderedDict([
     ("habitat-match", Operation("Reference-mark habitat similarity", "Ground cover", 1, 1, "polygon", vegetation.marked_patch_similarity,
                                {"deviation_limit":3}, "vegetation", "visible cue difference")),
     ("route", Operation("Measured survey strip", "Shoreline", 1, 1, "pair", routes.photo_route,
-                       {"maximum_water_cue":.027,"minimum_clearance_m":.07}, "path", "m")),
+                       {"maximum_water_cue":.027,"minimum_clearance_m":.07,"pairing":"single"}, "path", "m")),
     ("clearance", Operation("Transect clearance profile", "Shoreline", 1, 1, "pair", routes.line_of_sight,
                            {"min_clearance_m":.08}, None, "m")),
     ("transport", Operation("Portable photo fidelity", "Photometry", 1, 1, "none", native_check.transport,
