@@ -1,7 +1,7 @@
 "use strict";
 
 const element = id => document.getElementById(id);
-const state = { workspaces: [], captures: [], survey: null, current: null, spots: [], tools: {}, points: [], pixel: null, results: [], active: null, tab: "measure", batch: null };
+const state = { workspaces: [], captures: [], survey: null, current: null, spots: [], tools: {}, points: [], pixel: null, results: [], active: null, tab: "measure", batch: null, windowMarks: [], windowIndex: 0 };
 const labels = {
   minimum_cover:"Required coverage", min_coverage:"Required scale support",
   minimum_support:"Required image support", water_threshold:"Water-colour threshold",
@@ -13,6 +13,11 @@ const labels = {
   footprint_px:"Search footprint (px)", minimum_pixels:"Minimum pixels", reference_area_m2:"Known area (m²)",
   vegetation_green:"Vegetation colour cue", water_blue:"Water colour cue", threshold_margin:"Cue ambiguity",
   minimum_clearance_m:"Minimum image margin (m)", maximum_water_cue:"Maximum water-colour cue",
+  coarse_spacing_px:"Coarse candidate spacing (px)", fine_spacing_px:"Fine candidate spacing (px)",
+  normal_direction_degrees:"Ridge normal direction (degrees)", minimum_undulation:"Minimum bright/dark undulation",
+  phase_tolerance_radians:"Phase tolerance (radians)", selection_rule:"Selection when both spacings qualify",
+  minimum_brightness_difference:"Minimum brightness difference", spacing_result_id:"Saved ridge spacing record",
+  phase_pixels:"Reference peak position (px along normal)",
 };
 const palettes = {
   lagoon:"linear-gradient(90deg,#091831,#125879,#3f937e,#a7bf87,#fdebB4)",
@@ -142,6 +147,7 @@ async function selectCapture(item) {
 
   element("empty-view").hidden = true;
   element("figure").hidden = false;
+  await listFindings();
   updateFields();
   showTab("measure");
   await Promise.all([paintView(), listSpots()]);
@@ -170,6 +176,8 @@ async function paintView() {
 }
 function resetMarks() {
   state.points = [];
+  state.windowMarks = [[], []];
+  state.windowIndex = 0;
   state.pixel = null;
   element("clear-marks").disabled = true;
   element("save-spot").disabled = true;
@@ -177,6 +185,7 @@ function resetMarks() {
   element("marks-status").textContent = "";
   drawOverlay();
 }
+const twoWindowTool = () => operation() === "ridge-spacing";
 function drawOverlay() {
   const canvas = element("overlay");
   const active = state.current;
@@ -185,6 +194,30 @@ function drawOverlay() {
   canvas.height = active.height;
   const context = canvas.getContext("2d");
   context.clearRect(0, 0, canvas.width, canvas.height);
+  const drawPolygon = (coords, fill) => {
+    if (!coords.length) return;
+    context.beginPath();
+    context.moveTo(coords[0][0], coords[0][1]);
+    for (const [x,y] of coords.slice(1)) context.lineTo(x,y);
+    context.closePath();
+    context.fillStyle = fill;
+    context.fill();
+    context.stroke();
+    for (const [x,y] of coords) {
+      context.fillStyle = "#faeec7";
+      context.beginPath();
+      context.arc(x,y,Math.max(2,canvas.width / 200),0,2*Math.PI);
+      context.fill();
+    }
+  };
+  if (twoWindowTool()) {
+    context.strokeStyle = "#ecf4c2";
+    context.lineWidth = Math.max(1, canvas.width / 450);
+    drawPolygon(state.windowMarks[0], "#8fd3c733");
+    context.strokeStyle = "#f2b8c6";
+    drawPolygon(state.windowMarks[1], "#f2b8c62e");
+    return;
+  }
   if (!state.points.length) return;
   const coords = state.points;
   context.strokeStyle = "#ecf4c2";
@@ -218,7 +251,21 @@ async function pick(event) {
   const mark = pointer(event);
   if (!mark || !item) return;
   state.pixel = mark;
-  if (op().drawing !== "none") {
+  if (twoWindowTool()) {
+    const activeWindow = state.windowMarks[state.windowIndex];
+    if (activeWindow.length < 24) activeWindow.push(mark);
+    if (activeWindow.length >= 3 && activeWindow.length < 24) {
+      // Click near the first vertex to close this window and move to the next.
+      const [fx, fy] = activeWindow[0];
+      if (Math.hypot(fx - mark[0], fy - mark[1]) <= Math.max(6, item.width / 80)) {
+        state.windowIndex = Math.min(1, state.windowIndex + 1);
+      }
+    }
+    element("clear-marks").disabled = !state.windowMarks.some(window => window.length);
+    const status = state.windowMarks.map((window, index) => `W${index + 1}: ${window.length} marks${index === state.windowIndex ? " (drawing)" : ""}`).join(" · ");
+    element("marks-status").textContent = status;
+    drawOverlay();
+  } else if (op().drawing !== "none") {
     if ((op().drawing === "pair" && state.points.length === 2) || op().drawing === "point") state.points = [];
     if (state.points.length < 24) state.points.push(mark);
     element("clear-marks").disabled = !state.points.length;
@@ -250,9 +297,13 @@ async function listSpots() {
 }
 function configureField(key, initial) {
   const label = make("label", itemLabel(key), "field");
-  const options = {descriptor:["water","vegetation","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes)};
+  const options = {
+    descriptor:["water","vegetation","shade"], model:["translation","rigid","affine"],
+    palette:Object.keys(palettes),
+    selection_rule:[["wider_column","Wider full column"],["stronger_undulation","Stronger combined undulation"]],
+  };
   const entry = options[key] ? make("select") : make("input");
-  if (options[key]) entry.append(...options[key].map(value => option(value,value)));
+  if (options[key]) entry.append(...options[key].map(([value,title]) => option(value,title)));
   if (typeof initial === "number") {
     entry.type = "number";
     entry.step = "any";
@@ -272,6 +323,9 @@ function updateFields() {
     point:"Choose the measured source pixel.",
     none:"Click a pixel for a temperature reading.",
   };
+  if (operation() === "ridge-spacing") {
+    instructions.polygon = "Draw window 1, click its first vertex again to close it, then draw window 2. Both closed windows are required.";
+  }
   element("drawing-instructions").textContent = instructions[tool.drawing];
   element("parameter-fields").replaceChildren(...Object.entries(tool.defaults).map(([field, value]) => configureField(field,value)));
   element("advanced").value = "";
@@ -284,7 +338,16 @@ function updateFields() {
   element("advanced").placeholder = JSON.stringify(examples[operation()] || {});
   const others = state.captures.filter(item => item.id !== state.current?.id);
   const extra = element("other-captures");
-  if (tool.maximum === 2) {
+  if (operation() === "ridge-check") {
+    const saved = state.results.filter(item => item.operation === "ridge-spacing" && item.report?.selection);
+    const choice = make("select");
+    choice.id = "spacing-record";
+    choice.append(option("","Manual spacing parameters"));
+    choice.append(...saved.map(item => option(item.id, item.title + " · " + valueLabel(item.report.statistics.selected_period_m) + " m")));
+    const label = make("label","Saved ridge spacing record");
+    label.append(choice);
+    extra.replaceChildren(label);
+  } else if (tool.maximum === 2) {
     const choice = make("select");
     choice.id = "secondary";
     choice.append(option("","Choose a capture"), ...others.map(x => option(x.id,x.measurement.name)));
@@ -323,19 +386,28 @@ function inputForMeasurement(save) {
     if (!input.value) continue;
     params[input.dataset.parameter] = input.type === "number" ? Number(input.value) : input.value;
   }
+  if (operation() === "ridge-check" && element("spacing-record")?.value) {
+    params.spacing_result_id = element("spacing-record").value;
+  }
   const custom = element("advanced").value.trim();
   if (custom || ["overlap","classify","scale","habitat-match"].includes(operation())) {
     const advanced = JSON.parse(custom || element("advanced").placeholder);
     if (!advanced || typeof advanced !== "object" || Array.isArray(advanced)) throw new Error("Advanced parameters must be a JSON object.");
     Object.assign(params, advanced);
   }
-  if (state.points.length) {
-    if (tool.drawing === "pair" && state.points.length !== 2) throw new Error("Mark two locations on the image.");
-    if (tool.drawing === "line" && state.points.length < 2) throw new Error("Mark at least two profile points.");
-    if (tool.drawing === "polygon" && state.points.length < 3) throw new Error("Mark at least three polygon vertices.");
-    if (tool.drawing === "pair") params.markers = state.points;
+  if (state.points.length || (twoWindowTool() && state.windowMarks.some(window => window.length))) {
+    if (twoWindowTool()) {
+      const windows = state.windowMarks.filter(window => window.length >= 3);
+      if (windows.length !== 2) throw new Error("Close two ridge windows (at least three vertices each).");
+      params.windows = windows;
+    } else if (tool.drawing === "pair" && state.points.length !== 2) throw new Error("Mark two locations on the image.");
+    else if (tool.drawing === "line" && state.points.length < 2) throw new Error("Mark at least two profile points.");
+    else if (tool.drawing === "polygon" && state.points.length < 3) throw new Error("Mark at least three polygon vertices.");
+    else if (tool.drawing === "pair") params.markers = state.points;
     else if (tool.drawing === "point") [params.x,params.y] = state.points[0];
     else if (tool.drawing !== "none") params.points = state.points;
+  } else if (twoWindowTool()) {
+    throw new Error("Draw the two ridge windows before running the check.");
   }
   return { operation:operation(), captures, params, save };
 }

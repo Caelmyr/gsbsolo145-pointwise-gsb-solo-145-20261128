@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import colour, colour_change, cover, contours, ground_grid, inlets, intertidal, lineaments, mosaic, native_check, objects, optical_quality, quality, reflectance, registration, render, routes, scale, texture, transects, vegetation
+from . import colour, colour_change, cover, contours, ground_grid, inlets, intertidal, lineaments, mosaic, native_check, objects, optical_quality, quality, reflectance, registration, render, ridges, routes, scale, texture, transects, vegetation
 from .store import hash_data, json_text
 from .values import InputError, mapping, record_id, sequence
 
@@ -83,6 +83,12 @@ TOOLS = OrderedDict([
                            {"confidence":.61,"radius":4.5}, "ripple", "degrees")),
     ("spectrum", Operation("Ground ripple spacing", "Sediment", 1, 1, "polygon", texture.ripple_spectrum,
                           {"minimum_cycle_pixels":4,"maximum_cycle_pixels":50}, "selection", "linear luma")),
+    ("ridge-spacing", Operation("Two-window ridge spacing check", "Sediment", 1, 1, "polygon", ridges.ridge_spacing_check,
+                               {"coarse_spacing_px":24.0,"fine_spacing_px":12.0,"normal_direction_degrees":90.0,
+                                "minimum_undulation":.05,"phase_tolerance_radians":.35,"selection_rule":"wider_column"},
+                               "selection", "linear luma")),
+    ("ridge-check", Operation("Ridge transect verification", "Sediment", 1, 1, "line", ridges.ridge_transect_check,
+                             {"minimum_brightness_difference":.05}, "ripple", "linear luma")),
     ("edge-density", Operation("Image edge density", "Sediment", 1, 1, "polygon", texture.edge_density,
                               {"radius":2.5,"threshold":.07}, "edge", "local luma gradient")),
     ("scale", Operation("Ground scale cross-check", "Scale", 1, 1, "none", scale.scale_crosscheck,
@@ -148,8 +154,18 @@ def compute(store, workspace_id, operation, capture_ids, parameters):
     frames = [store.load_frame(handle) for handle in handles]
     options = dict(tool.defaults)
     options.update(mapping(parameters, "Measurement parameters"))
+    spacing_report = None
+    if operation == "ridge-check":
+        reference = options.pop("spacing_result_id", None)
+        if reference is not None:
+            spacing_result = store.find_result(record_id(reference, "spacing result"))
+            if spacing_result.workspace_id != workspace_id or spacing_result.operation != "ridge-spacing":
+                raise InputError("Choose a saved two-window ridge spacing check from this survey.")
+            spacing_report = spacing_result.report
     if tool.maximum > 2:
         report, arrays = tool.handler(frames, options)
+    elif operation == "ridge-check":
+        report, arrays = tool.handler(*frames, options, spacing_report)
     else:
         report, arrays = tool.handler(*frames, options)
     if np.asarray(arrays["main"]).shape != frames[0].shape:
