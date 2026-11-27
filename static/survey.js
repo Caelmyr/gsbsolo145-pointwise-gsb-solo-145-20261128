@@ -13,6 +13,18 @@ const labels = {
   footprint_px:"Search footprint (px)", minimum_pixels:"Minimum pixels", reference_area_m2:"Known area (m²)",
   vegetation_green:"Vegetation colour cue", water_blue:"Water colour cue", threshold_margin:"Cue ambiguity",
   minimum_clearance_m:"Minimum image margin (m)", maximum_water_cue:"Maximum water-colour cue",
+  max_length_error_m:"Allowed line error (m)", area_tolerance_m2:"Allowed area error (m²)",
+  selection:"Scale pair choice", horizontal_mm_per_pixel:"Horizontal mm/px", vertical_mm_per_pixel:"Vertical mm/px",
+  horizontal_scales:"Horizontal mm/px options", vertical_scales:"Vertical mm/px options",
+  scale_pairs:"Matched horizontal/vertical pairs", fixed_reference:"Fixed reference line",
+  field_length_m:"Measured field length (m)", minimum_area_m2:"Smallest possible area (m²)",
+  maximum_area_m2:"Largest possible area (m²)", minimum_area_pair:"Smallest-area pair",
+  maximum_area_pair:"Largest-area pair", pairs_within_tolerance:"Pairs within tolerance",
+  area_verdict:"Area comparison", scale_model:"Scale model", qualifying_lines:"Lines with cover",
+  candidate_pairs:"Candidate pairs", viable_pairs:"Viable pairs", horizontal_candidates:"Horizontal options",
+  vertical_candidates:"Vertical options", selected_horizontal_mm_per_pixel:"Chosen horizontal mm/px",
+  selected_vertical_mm_per_pixel:"Chosen vertical mm/px", fixed_preserved:"Fixed line kept",
+  smallest_maximum:"Smallest largest error", fixed_reference_choice:"Keep the fixed line",
 };
 const palettes = {
   lagoon:"linear-gradient(90deg,#091831,#125879,#3f937e,#a7bf87,#fdebB4)",
@@ -250,7 +262,7 @@ async function listSpots() {
 }
 function configureField(key, initial) {
   const label = make("label", itemLabel(key), "field");
-  const options = {descriptor:["water","vegetation","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes)};
+  const options = {descriptor:["water","vegetation","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes), selection:["smallest_maximum","fixed_reference"]};
   const entry = options[key] ? make("select") : make("input");
   if (options[key]) entry.append(...options[key].map(value => option(value,value)));
   if (typeof initial === "number") {
@@ -279,6 +291,8 @@ function updateFields() {
     overlap: {tiles:[{x:0,y:0},{x:25,y:3}]},
     classify:{training:[{land:"water",points:[[78,185],[108,185],[108,208],[78,208]]},{land:"flat",points:[[145,38],[168,38],[168,59],[145,59]]}]},
     scale:{references:[{points:[[30,30],[60,30]],length_m:1.95}]},
+    "scale-axes":{horizontal_scales:[63,65,67],vertical_scales:[63,65,67],references:[{label:"Quay edge",points:[[30,30],[90,30]],length_m:3.9,fixed:true},{label:"Beach mark",points:[[120,40],[120,90]],length_m:3.2}]},
+    "known-area-axes":{scale_pairs:[{horizontal_mm_per_pixel:63,vertical_mm_per_pixel:65},{horizontal_mm_per_pixel:65,vertical_mm_per_pixel:67}]},
     "habitat-match":{reference:[[78,60],[98,60],[98,79],[78,79]]},
   };
   element("advanced").placeholder = JSON.stringify(examples[operation()] || {});
@@ -324,7 +338,7 @@ function inputForMeasurement(save) {
     params[input.dataset.parameter] = input.type === "number" ? Number(input.value) : input.value;
   }
   const custom = element("advanced").value.trim();
-  if (custom || ["overlap","classify","scale","habitat-match"].includes(operation())) {
+  if (custom || ["overlap","classify","scale","scale-axes","known-area-axes","habitat-match"].includes(operation())) {
     const advanced = JSON.parse(custom || element("advanced").placeholder);
     if (!advanced || typeof advanced !== "object" || Array.isArray(advanced)) throw new Error("Advanced parameters must be a JSON object.");
     Object.assign(params, advanced);
