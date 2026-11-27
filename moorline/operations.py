@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import colour, colour_change, cover, contours, ground_grid, inlets, intertidal, lineaments, mosaic, native_check, objects, optical_quality, quality, reflectance, registration, render, routes, scale, texture, transects, vegetation
+from . import colour, colour_change, cover, contours, ground_grid, inlets, intertidal, lineaments, mosaic, native_check, objects, optical_quality, quality, reflectance, registration, render, routes, scale, shoreline, texture, transects, vegetation
 from .store import hash_data, json_text
 from .values import InputError, mapping, record_id, sequence
 
@@ -21,6 +21,7 @@ class Operation:
     defaults: dict
     layer: str | None
     unit: str
+    contextual: bool = False
 
     def public(self):
         return {
@@ -35,6 +36,12 @@ TOOLS = OrderedDict([
                           {"spacing_m": .065, "half_width_m": .12, "water_threshold": .02, "min_change": .019}, "edge", "relative cue")),
     ("shore-compare", Operation("Compare shore transects", "Shoreline", 2, 2, "line", transects.shoreline_difference,
                                {"second_shift_x":0,"second_shift_y":0,"water_threshold":.02,"half_width_m":.12}, None, "relative cue")),
+    ("shore-match", Operation("Shoreline transect match", "Shoreline", 1, 1, "lines", shoreline.shoreline_match,
+                              {"spacing_m":.065,"half_width_m":.12,"water_threshold":.02,"min_change":.019,
+                               "match_tolerance_m":.35}, "shoreline", "relative cue")),
+    ("shore-repeat", Operation("Repeat shoreline check", "Shoreline", 2, 2, "none", shoreline.repeat_shoreline_check,
+                               {"second_shift_x":0,"second_shift_y":0,"minimum_change_distance_m":.25,
+                                "transect_number":1}, None, "relative cue", contextual=True)),
     ("channel", Operation("Channel continuity", "Shoreline", 1, 1, "pair", inlets.check_channel,
                          {"water_threshold":.018}, "path", "relative cue")),
     ("basin", Operation("Water mark connectivity", "Shoreline", 1, 1, "polygon", inlets.classify_basins,
@@ -148,7 +155,12 @@ def compute(store, workspace_id, operation, capture_ids, parameters):
     frames = [store.load_frame(handle) for handle in handles]
     options = dict(tool.defaults)
     options.update(mapping(parameters, "Measurement parameters"))
-    if tool.maximum > 2:
+    if tool.contextual:
+        # Internal dispatch context only; never part of the saved parameters.
+        options["_source_ids"] = frame_ids
+        report, arrays = tool.handler(store, workspace_id, *frames, options)
+        options.pop("_source_ids", None)
+    elif tool.maximum > 2:
         report, arrays = tool.handler(frames, options)
     else:
         report, arrays = tool.handler(*frames, options)

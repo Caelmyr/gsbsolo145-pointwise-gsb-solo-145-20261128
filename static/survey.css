@@ -82,6 +82,7 @@ label > :is(input,select,textarea){display:block;margin-top:4px}
 .tool-rail>select{width:100%;margin:6px 0 10px;font-size:12px}
 .field{display:block;font-size:12px;margin:8px 0}
 .field :is(input,select){width:100%}
+.tool-note{font-size:11px;color:var(--soft);margin:6px 0;line-height:1.45}
 .field .check-list{max-height:146px;overflow:auto;padding:5px;border:1px solid var(--line);border-radius:3px}
 .check{display:flex;align-items:center;gap:8px;margin:9px 0}
 .check>input{margin:0}

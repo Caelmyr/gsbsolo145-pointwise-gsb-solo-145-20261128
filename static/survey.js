@@ -13,6 +13,8 @@ const labels = {
   footprint_px:"Search footprint (px)", minimum_pixels:"Minimum pixels", reference_area_m2:"Known area (m²)",
   vegetation_green:"Vegetation colour cue", water_blue:"Water colour cue", threshold_margin:"Cue ambiguity",
   minimum_clearance_m:"Minimum image margin (m)", maximum_water_cue:"Maximum water-colour cue",
+  match_tolerance_m:"Shoreline distance tolerance (m)", minimum_change_distance_m:"Minimum change distance (m)",
+  transect_number:"Transect number", chain_id:"Saved shoreline chain", new_crossing_rank:"Repeat crossing rank",
 };
 const palettes = {
   lagoon:"linear-gradient(90deg,#091831,#125879,#3f937e,#a7bf87,#fdebB4)",
@@ -190,14 +192,23 @@ function drawOverlay() {
   context.strokeStyle = "#ecf4c2";
   context.fillStyle = "#e9d48d55";
   context.lineWidth = Math.max(1, canvas.width / 450);
-  context.beginPath();
-  context.moveTo(coords[0][0], coords[0][1]);
-  for (const [x,y] of coords.slice(1)) context.lineTo(x,y);
-  if (op()?.drawing === "polygon" && coords.length >= 3) {
-    context.closePath();
-    context.fill();
+  if (op()?.drawing === "lines") {
+    for (let start = 0; start + 1 < coords.length; start += 2) {
+      context.beginPath();
+      context.moveTo(coords[start][0], coords[start][1]);
+      context.lineTo(coords[start + 1][0], coords[start + 1][1]);
+      context.stroke();
+    }
+  } else {
+    context.beginPath();
+    context.moveTo(coords[0][0], coords[0][1]);
+    for (const [x,y] of coords.slice(1)) context.lineTo(x,y);
+    if (op()?.drawing === "polygon" && coords.length >= 3) {
+      context.closePath();
+      context.fill();
+    }
+    context.stroke();
   }
-  context.stroke();
   for (const [x,y] of coords) {
     context.fillStyle = "#faeec7";
     context.beginPath();
@@ -220,6 +231,7 @@ async function pick(event) {
   state.pixel = mark;
   if (op().drawing !== "none") {
     if ((op().drawing === "pair" && state.points.length === 2) || op().drawing === "point") state.points = [];
+    if (op().drawing === "lines" && state.points.length >= 6) state.points = [];
     if (state.points.length < 24) state.points.push(mark);
     element("clear-marks").disabled = !state.points.length;
     element("marks-status").textContent = state.points.length + (state.points.length === 1 ? " mark" : " marks");
@@ -268,6 +280,7 @@ function updateFields() {
   const instructions = {
     polygon:"Click three or more vertices to draw a measurement area. No marks selects the full frame.",
     line:"Click along the trace to add vertices. No marks uses the suggested line.",
+    lines:"Click the sea-side start and land-side finish of each of the three parallel transects (six marks), all beginning on one baseline.",
     pair:"Click the two required locations on the image.",
     point:"Choose the measured source pixel.",
     none:"Click a pixel for a temperature reading.",
@@ -309,6 +322,43 @@ function updateFields() {
   element("preview").disabled = !state.current;
   element("save").disabled = !state.current;
   element("analysis-result").hidden = true;
+  renderToolCustom();
+}
+async function renderToolCustom() {
+  const host = element("tool-custom");
+  host.replaceChildren();
+  if (operation() === "shore-match") {
+    const note = make("p", "Preview lists every feasible shoreline chain. Pick a chain before saving, or keep the suggested one (tightest agreement, clearest colour transition).");
+    note.className = "tool-note";
+    const label = make("label", itemLabel("chain_id"), "field");
+    const select = make("select");
+    select.id = "chain-choice";
+    select.append(option("", "Suggested chain (set after preview)"));
+    label.append(select);
+    host.append(note, label);
+  } else if (operation() === "shore-repeat") {
+    const note = make("p", "Choose a saved Shoreline transect match, then preview and select one measured crossing from the repeat photograph.");
+    note.className = "tool-note";
+    const prior = make("label", "Previous shoreline match", "field");
+    const priorSelect = make("select");
+    priorSelect.id = "prior-shoreline";
+    prior.append(priorSelect);
+    const crossing = make("label", "Repeat measured crossing", "field");
+    const crossingSelect = make("select");
+    crossingSelect.id = "repeat-crossing";
+    crossing.append(crossingSelect);
+    host.append(note, prior, crossing);
+    try {
+      const data = await fetchJSON(surveyURL("results"));
+      const matches = data.results.filter(item => item.operation === "shore-match");
+      priorSelect.replaceChildren(
+        option("", "Choose a saved match"),
+        ...matches.map(item => option(item.id, item.title + " · " + item.created_at.substring(11, 16)))
+      );
+    } catch (error) {
+      priorSelect.replaceChildren(option("", "No saved matches available"));
+    }
+  }
 }
 function inputForMeasurement(save) {
   const selected = state.current;
@@ -329,13 +379,27 @@ function inputForMeasurement(save) {
     if (!advanced || typeof advanced !== "object" || Array.isArray(advanced)) throw new Error("Advanced parameters must be a JSON object.");
     Object.assign(params, advanced);
   }
+  if (operation() === "shore-match") {
+    const chain = element("chain-choice")?.value;
+    if (chain) params.chain_id = Number(chain);
+  }
+  if (operation() === "shore-repeat") {
+    const prior = element("prior-shoreline")?.value;
+    if (!prior) throw new Error("Select the saved Shoreline transect match from the previous photograph.");
+    params.prior_shoreline_result = prior;
+    const repeatRank = element("repeat-crossing")?.value;
+    if (repeatRank) params.new_crossing_rank = Number(repeatRank);
+  }
   if (state.points.length) {
     if (tool.drawing === "pair" && state.points.length !== 2) throw new Error("Mark two locations on the image.");
     if (tool.drawing === "line" && state.points.length < 2) throw new Error("Mark at least two profile points.");
+    if (tool.drawing === "lines" && state.points.length !== 6) throw new Error("Mark the start and finish of all three parallel transects (six marks).");
     if (tool.drawing === "polygon" && state.points.length < 3) throw new Error("Mark at least three polygon vertices.");
     if (tool.drawing === "pair") params.markers = state.points;
     else if (tool.drawing === "point") [params.x,params.y] = state.points[0];
     else if (tool.drawing !== "none") params.points = state.points;
+  } else if (tool.drawing === "lines") {
+    throw new Error("Mark the three parallel transects on the image.");
   }
   return { operation:operation(), captures, params, save };
 }
@@ -413,6 +477,7 @@ async function measure(save) {
     element("analysis-title").textContent = report.title;
     metrics(element("analysis-stats"), report.statistics);
     reportData(element("analysis-details"), report);
+    populatePreviewChoices(report);
     notice(save ? "Finding saved." : "Measurement complete.");
     if (save) {
       await listFindings();
@@ -421,6 +486,31 @@ async function measure(save) {
     }
   } finally {
     element("save").disabled = element("preview").disabled = !state.current;
+  }
+}
+function populatePreviewChoices(report) {
+  if (report.title === "Shoreline transect match") {
+    const select = element("chain-choice");
+    if (!select) return;
+    const saved = report.statistics.saved_chain_id;
+    select.replaceChildren(...(report.chains || []).map(chain => option(
+      chain.chain_id,
+      "Chain " + chain.chain_id + " · ranks " + chain.crossing_ranks.join("/") +
+        " · max Δ " + chain.max_pair_difference_m + " m" +
+        (chain.chain_id === saved ? " · suggested" : "")
+    )));
+    select.value = String(saved);
+  } else if (report.title === "Repeat shoreline check") {
+    const select = element("repeat-crossing");
+    if (!select) return;
+    const crossings = report.new_crossings || [];
+    select.replaceChildren(
+      option("", crossings.length ? "Choose a measured crossing" : "No measured crossing on repeat photo"),
+      ...crossings.map(item => option(
+        item.rank,
+        "Rank " + item.rank + " · " + item.offset_m + " m · " + item.direction
+      ))
+    );
   }
 }
 function showTab(key) {
