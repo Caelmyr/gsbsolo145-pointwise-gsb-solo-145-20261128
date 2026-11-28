@@ -13,6 +13,20 @@ const labels = {
   footprint_px:"Search footprint (px)", minimum_pixels:"Minimum pixels", reference_area_m2:"Known area (m²)",
   vegetation_green:"Vegetation colour cue", water_blue:"Water colour cue", threshold_margin:"Cue ambiguity",
   minimum_clearance_m:"Minimum image margin (m)", maximum_water_cue:"Maximum water-colour cue",
+  conflict_share:"Allowed contradicting share", selection:"Tide-sheet selection",
+  target_tide_m:"Tide-staff height to check (m)", hand_copied_m:"Hand-copied reading (m)",
+  candidate_tide_m:"Candidate tide heights (m)", at_or_above_check:"At or above check",
+  adopted_tide_m:"Adopted tide (m)", adopted_positions:"Adopted positions",
+  adopted_visits:"Adopted visits", positions_marked_by_this_visit:"Positions marked by this visit",
+  dry_positions_in_patch:"Dry positions of this visit",
+  proven_in_every_combination:"Proven in every combination",
+  proven_in_some_combinations:"Proven in some combinations",
+  no_dry_capture_above_check:"No dry capture above check",
+  not_captured_in_new_patch:"Not captured in new patch",
+  feasible_combinations:"Feasible combinations", candidate_combinations:"Candidate combinations",
+  contradicting_positions:"Contradicting positions", contradicting_pixels:"Contradicting pixels",
+  chosen_range_m:"Chosen tide range (m)", chosen_deviation_m:"Chosen reading deviation (m)",
+  hand_copied_readings:"Hand-copied readings available",
 };
 const palettes = {
   lagoon:"linear-gradient(90deg,#091831,#125879,#3f937e,#a7bf87,#fdebB4)",
@@ -250,10 +264,10 @@ async function listSpots() {
 }
 function configureField(key, initial) {
   const label = make("label", itemLabel(key), "field");
-  const options = {descriptor:["water","vegetation","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes)};
+  const options = {descriptor:["water","vegetation","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes), selection:["closest","widest"]};
   const entry = options[key] ? make("select") : make("input");
   if (options[key]) entry.append(...options[key].map(value => option(value,value)));
-  if (typeof initial === "number") {
+  else if (key === "target_tide_m" || typeof initial === "number") {
     entry.type = "number";
     entry.step = "any";
   }
@@ -280,6 +294,8 @@ function updateFields() {
     classify:{training:[{land:"water",points:[[78,185],[108,185],[108,208],[78,208]]},{land:"flat",points:[[145,38],[168,38],[168,59],[145,59]]}]},
     scale:{references:[{points:[[30,30],[60,30]],length_m:1.95}]},
     "habitat-match":{reference:[[78,60],[98,60],[98,79],[78,79]]},
+    "tide-combinations":{tide_options:[[.35,.65],[.93],[1.31]],readings:[.35,.93,1.31]},
+    "tide-dry":{tide_options:[[.35,.65],[.93],[1.31]],readings:[.35,.93,1.31]},
   };
   element("advanced").placeholder = JSON.stringify(examples[operation()] || {});
   const others = state.captures.filter(item => item.id !== state.current?.id);
@@ -324,7 +340,7 @@ function inputForMeasurement(save) {
     params[input.dataset.parameter] = input.type === "number" ? Number(input.value) : input.value;
   }
   const custom = element("advanced").value.trim();
-  if (custom || ["overlap","classify","scale","habitat-match"].includes(operation())) {
+  if (custom || ["overlap","classify","scale","habitat-match","tide-combinations","tide-dry"].includes(operation())) {
     const advanced = JSON.parse(custom || element("advanced").placeholder);
     if (!advanced || typeof advanced !== "object" || Array.isArray(advanced)) throw new Error("Advanced parameters must be a JSON object.");
     Object.assign(params, advanced);
@@ -380,6 +396,26 @@ function reportData(target, report) {
   if (report.profile) {
     const profile = profileChart(report.profile);
     if (profile) result.push(profile);
+  }
+  for (const key of ["chosen","adopted"]) {
+    const entry = report[key];
+    if (!entry || !Array.isArray(entry.visits) || !entry.visits.length) continue;
+    const detail = make("details",undefined,"data-block");
+    detail.open = key === "chosen" || key === "adopted";
+    const content = make("div",undefined,"table-scroll");
+    const table = make("table");
+    const cols = Object.keys(entry.visits[0]);
+    const header = make("tr");
+    header.append(...cols.map(name => make("th",itemLabel(name))));
+    table.append(header);
+    for (const row of entry.visits) {
+      const tr = make("tr");
+      tr.append(...cols.map(name => make("td",valueLabel(row[name]))));
+      table.append(tr);
+    }
+    content.append(table);
+    detail.append(make("summary",itemLabel(key) + " tide sheet · " + entry.visits.length),content);
+    result.push(detail);
   }
   for (const [key, rows] of Object.entries(report)) {
     if (key === "captures" || !Array.isArray(rows) || !rows.length || Array.isArray(rows[0]) || typeof rows[0] !== "object") continue;
@@ -547,6 +583,31 @@ click("reproduce-result",async () => {
   if (!state.active) return;
   const data = await fetchJSON(resURL(state.active.id,"reproduce"),json({}));
   notice(data.match ? "The rerun matches the saved report and all measurement planes." : "One or more saved measurements differ from a rerun.", !data.match);
+});
+click("open-sources",async () => {
+  if (!state.active) return;
+  const first = state.active.captures[0];
+  const target = state.captures.find(item => item.id === first);
+  if (!target) throw new Error("The saved capture is no longer in this survey.");
+  await selectCapture(target);
+  const followUps = {"tide-series":"tide-dry","tide-order":"tide-dry","tide-combinations":"tide-dry"};
+  const next = followUps[state.active.operation];
+  if (next && document.querySelector('#operation option[value="' + next + '"]')) {
+    element("operation").value = next;
+    resetMarks();
+    updateFields();
+    const chosen = new Set(state.active.captures);
+    for (const check of document.querySelectorAll(".timed-choice")) check.checked = chosen.has(check.value);
+    notice("Draw the new patch, then enter the tide-staff height to check.");
+  } else {
+    if (state.active.params?.points) {
+      state.points = state.active.params.points.map(pair => pair.slice());
+      element("clear-marks").disabled = false;
+      drawOverlay();
+    }
+    notice("Loaded the saved capture set.");
+  }
+  showTab("measure");
 });
 click("export-exchange",saveBundle);
 click("export-field-sheet",async () => {
